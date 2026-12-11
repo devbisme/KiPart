@@ -19,6 +19,9 @@ from kipart.kipart import (
     symbol_lib_file_to_csv_file,
     create_empty_symbol_lib,
     merge_symbol_libs,
+    GRID_SPACING,
+    LR_SEPARATION,
+    SIDE_CLEARANCE,
 )
 from kipart.random_symbol import create_random_symbol_lib
 from .compare_symbols import (
@@ -550,6 +553,89 @@ def test_scrunch_option():
     # Scrunched should be narrower and taller
     assert scrunched_width <= normal_width
     assert scrunched_height >= normal_height
+
+
+def _geometry(symbol):
+    """Return a symbol's first rectangle as (x0, y0, x1, y1) and its pins as (x, y, orientation)."""
+    import re
+
+    text = str(symbol)
+    rect = re.search(
+        r"\(rectangle\s+\(start\s+(\S+)\s+(\S+)\)\s+\(end\s+(\S+)\s+(\S+)\)", text
+    )
+    pins = re.findall(r"\(pin\s+\S+\s+\S+\s+\(at\s+(\S+)\s+(\S+)\s+(\d+)\)", text)
+    return (
+        tuple(float(v) for v in rect.groups()),
+        [(float(x), float(y), int(o)) for x, y, o in pins],
+    )
+
+
+def _unit_rows(pins):
+    """Build CSV rows for a one-unit part from (name, side) pairs."""
+    rows = [["my_part", ""], ["Reference:", "U"], ["pin", "name", "type", "side"]]
+    for num, (name, side) in enumerate(pins, 1):
+        rows.append([str(num), name, "input", side])
+    return rows
+
+
+@pytest.mark.parametrize("scrunch", [False, True])
+@pytest.mark.parametrize("ccw", [False, True])
+def test_two_sided_unit_layout_is_unchanged(scrunch, ccw):
+    """Units with pins on both left and right keep their layout."""
+    rows = _unit_rows(
+        [("A_LONG_PIN_NAME", "left"), ("SHORT", "right"), ("TOP", "top"), ("BOT", "bottom")]
+    )
+    rect, pins = _geometry(rows_to_symbol(rows, scrunch=scrunch, ccw=ccw))
+    if scrunch:
+        assert rect == pytest.approx((-19.05, -7.62, 19.05, 7.62))
+        expected_pins = [(-22.86, -1.27, 0), (22.86, -1.27, 180), (0.0, 11.43, 270), (0.0, -11.43, 90)]
+    else:
+        assert rect == pytest.approx((-20.32, -6.35, 20.32, 6.35))
+        expected_pins = [(-24.13, 0.0, 0), (24.13, 0.0, 180), (0.0, 10.16, 270), (0.0, -10.16, 90)]
+    assert [(pytest.approx(x), pytest.approx(y), o) for x, y, o in expected_pins] == pins
+
+
+@pytest.mark.parametrize("name_len", range(1, 31))
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_one_sided_unit_has_no_empty_name_column(name_len, side):
+    """A one-sided unit keeps a fixed margin, not a name column, on its empty side."""
+    name = "N" * name_len
+    two_sided, _ = _geometry(rows_to_symbol(_unit_rows([(name, "left"), (name, "right")])))
+    (x0, _, x1, _), pins = _geometry(rows_to_symbol(_unit_rows([(name, side), (name, side)])))
+
+    name_column = ((two_sided[2] - two_sided[0]) - LR_SEPARATION) / 2
+    width = x1 - x0
+    margin = width - name_column
+    steps = round(width / GRID_SPACING)
+    # The body stays centered on the origin and is an even number of grid steps wide.
+    assert x0 == pytest.approx(-x1)
+    assert steps % 2 == 0
+    # The empty side gets side clearance plus the left/right separation, rounded
+    # up by at most one grid step to keep the width even.
+    minimum = SIDE_CLEARANCE + LR_SEPARATION
+    assert minimum - 1e-6 <= margin <= minimum + GRID_SPACING + 1e-6
+    # Pins still end on the body edge.
+    for x, _, orientation in pins:
+        if side == "left":
+            assert orientation == 0 and x < x0
+        else:
+            assert orientation == 180 and x > x1
+
+
+@pytest.mark.parametrize("scrunch", [False, True])
+@pytest.mark.parametrize("ccw", [False, True])
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_top_and_bottom_pins_stay_inside_one_sided_unit(side, ccw, scrunch):
+    """Top and bottom pins fit within the narrower one-sided body."""
+    rows = _unit_rows(
+        [("A_LONG_PIN_NAME_1", side), ("A_LONG_PIN_NAME_2", side), ("T1", "top"),
+         ("T2", "top"), ("B1", "bottom")]
+    )
+    (x0, _, x1, _), pins = _geometry(rows_to_symbol(rows, scrunch=scrunch, ccw=ccw))
+    vertical = [x for x, _, orientation in pins if orientation in (90, 270)]
+    assert len(vertical) == 3
+    for x in vertical:
+        assert x0 + SIDE_CLEARANCE - 1e-6 <= x <= x1 - SIDE_CLEARANCE + 1e-6
 
 
 def test_bundle_option():
