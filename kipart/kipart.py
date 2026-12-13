@@ -1324,24 +1324,31 @@ def rows_to_symbol(
         lr_width = gridify(lr_width, policy="up")
         tb_height = gridify(tb_height, policy="up")
         tb_width = gridify(tb_width, policy="up")
+        # A side without pins needs only clearance, not a column for pin names.
+        left_width = lr_width if unit["left"] else SIDE_CLEARANCE
+        right_width = lr_width if unit["right"] else SIDE_CLEARANCE
 
         # If scrunch option is enabled, compress left/right columns under top/bottom rows
         if scrunch:
             # Make the symbol width just wide enough to accommodate top and bottom pins
             unit_width = max(tb_width + 2 * SIDE_CLEARANCE, LR_SEPARATION)
             # But ensure it's at least wide enough for any left/right pin names
-            unit_width = max(unit_width, 2 * lr_width)
+            unit_width = max(unit_width, left_width + right_width)
             # Height needs to be tall enough for both top/bottom and left/right pins
             unit_height = 2 * tb_height + lr_height + 2 * SIDE_CLEARANCE
             # unit_height = max(2 * tb_height, lr_height + 2 * SIDE_CLEARANCE)
         else:
             # Standard layout (left/right columns beside top/bottom rows)
-            unit_width = 2 * max(lr_width, SIDE_CLEARANCE) + max(
-                tb_width, LR_SEPARATION
+            unit_width = (
+                left_width + right_width + max(tb_width, LR_SEPARATION)
             )
             unit_height = 2 * max(tb_height, SIDE_CLEARANCE) + max(
                 lr_height, TB_SEPARATION
             )
+
+        # Keep the width an even number of grid steps so both halves land on the grid.
+        width_steps = round(unit_width / GRID_SPACING)
+        unit_width = (width_steps + width_steps % 2) * GRID_SPACING
 
         # Define the rectangular outline for the unit that is centered on the origin.
         xorg = 0
@@ -1369,19 +1376,19 @@ def rows_to_symbol(
         if debug:
             # For debugging, show the boxes that contain the pins on each side.
             lr_box = create_rectangle_outline(
-                x0, y0 + tb_height, x0 + lr_width, y0 + tb_height + lr_height, alpha=0.1
+                x0, y0 + tb_height, x0 + left_width, y0 + tb_height + lr_height, alpha=0.1
             )
             unit_sexp.append(lr_box)
             lr_box = create_rectangle_outline(
-                x1, y0 + tb_height, x1 - lr_width, y0 + tb_height + lr_height, alpha=0.1
+                x1, y0 + tb_height, x1 - right_width, y0 + tb_height + lr_height, alpha=0.1
             )
             unit_sexp.append(lr_box)
             tb_box = create_rectangle_outline(
-                x0 + lr_width, y0, x0 + lr_width + tb_width, y0 + tb_height, alpha=0.1
+                x0 + left_width, y0, x0 + left_width + tb_width, y0 + tb_height, alpha=0.1
             )
             unit_sexp.append(tb_box)
             tb_box = create_rectangle_outline(
-                x0 + lr_width, y1 - tb_height, x0 + lr_width + tb_width, y1, alpha=0.1
+                x0 + left_width, y1 - tb_height, x0 + left_width + tb_width, y1, alpha=0.1
             )
             unit_sexp.append(tb_box)
             # For debugging, indicate the bottom-left and top-right corners of the unit outline
@@ -1445,7 +1452,7 @@ def rows_to_symbol(
                         x = x0 + unit_width - ctr_offset - PIN_HEIGHT / 2
                     else:
                         ctr_offset = gridify(push * (tb_width - pin_cnt * PIN_HEIGHT))
-                        x = x0 + lr_width + tb_width - ctr_offset - PIN_HEIGHT / 2
+                        x = x0 + left_width + tb_width - ctr_offset - PIN_HEIGHT / 2
                     dx, dy = -PIN_SPACING, 0
                 else:
                     # Start from left, go rightward (original behavior)
@@ -1454,7 +1461,7 @@ def rows_to_symbol(
                         x = x0 + ctr_offset + PIN_HEIGHT / 2
                     else:
                         ctr_offset = gridify(push * (tb_width - pin_cnt * PIN_HEIGHT))
-                        x = x0 + lr_width + ctr_offset + PIN_HEIGHT / 2
+                        x = x0 + left_width + ctr_offset + PIN_HEIGHT / 2
                     dx, dy = PIN_SPACING, 0
                 y = y1 + pin_length
                 orientation = 270
@@ -1466,7 +1473,7 @@ def rows_to_symbol(
                     x = x0 + ctr_offset + PIN_HEIGHT / 2
                 else:
                     ctr_offset = gridify(push * (tb_width - pin_cnt * PIN_HEIGHT))
-                    x = x0 + lr_width + ctr_offset + PIN_HEIGHT / 2
+                    x = x0 + left_width + ctr_offset + PIN_HEIGHT / 2
                 y = -y1 - pin_length
                 orientation = 90
                 dx, dy = PIN_SPACING, 0
